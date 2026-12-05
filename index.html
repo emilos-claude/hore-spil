@@ -845,16 +845,16 @@ const LEVELS = {
   mellem: { name: "Mellem", pitch: [0.4, 1, 0.1, 0.3, 1],        tempo: [5, 10, 1, 3],   mix: { semis: [0.5, 1], pct: [3, 5],   both: false } },
   svaer:  { name: "Svær",   pitch: [0.15, 0.6, 0.05, 0.15, 0.5], tempo: [2, 5, 1, 2],    mix: { semis: [0.5, 1], pct: [3, 5],   both: true } },
 };
-const L = () => LEVELS[state.level];
+const lvl = () => LEVELS[state.level];
 const MODES = {
   pitch: {
-    sub: () => "Tre versioner af samme klip. Én er originalen, to er flyttet op eller ned (højst " + dk(L().pitch[1]) + " halvtone" + (L().pitch[1] === 1 ? "" : "r") + "). Hvilken er originalen?",
-    about: () => { const [mn, mx, , gap, mg] = L().pitch; return L().name + ": De to flyttede versioner får hver en tilfældig værdi mellem " + dk(mn) + " og " + dk(mx) + " halvtoner op eller ned (" + dk(gap) + "–" + dk(mg) + " fra hinanden). Alle tre versioner, også originalen, køres to gange gennem den samme pitch shift (Signalsmith Stretch), så originalen ikke kan kendes på at være “renere”. Tempoet er det samme. Lydstyrken udlignes. Alt foregår lokalt i browseren."; },
+    sub: () => "Tre versioner af samme klip. Én er originalen, to er flyttet op eller ned (højst " + dk(lvl().pitch[1]) + " halvtone" + (lvl().pitch[1] === 1 ? "" : "r") + "). Hvilken er originalen?",
+    about: () => { const [mn, mx, , gap, mg] = lvl().pitch; return lvl().name + ": De to flyttede versioner får hver en tilfældig værdi mellem " + dk(mn) + " og " + dk(mx) + " halvtoner op eller ned (" + dk(gap) + "–" + dk(mg) + " fra hinanden). Alle tre versioner, også originalen, køres to gange gennem den samme pitch shift (Signalsmith Stretch), så originalen ikke kan kendes på at være “renere”. Tempoet er det samme. Lydstyrken udlignes. Alt foregår lokalt i browseren."; },
     tip: "Tip: Skift mellem A, B og C, mens den spiller (tasterne A, B, C). Afspilningen fortsætter samme sted, så du kan sammenligne direkte.",
   },
   tempo: {
-    sub: () => "Tre versioner af samme klip. Én er originalen, to er op til " + L().tempo[1] + " % hurtigere eller langsommere, men i samme toneart. Hvilken er originalen?",
-    about: () => { const [mn, mx, , gap] = L().tempo; return L().name + ": De to ændrede versioner får hver et tilfældigt tempo mellem " + mn + " og " + mx + " % hurtigere eller langsommere (mindst " + gap + " procentpoint fra hinanden). Tonehøjden bevares. Alle tre versioner, også originalen, køres to gange gennem den samme time stretch (Signalsmith Stretch), så de lyder ens i kvalitet. Klippene dækker det samme stykke musik, så de hurtige er lidt kortere. Lydstyrken udlignes. Alt foregår lokalt i browseren."; },
+    sub: () => "Tre versioner af samme klip. Én er originalen, to er op til " + lvl().tempo[1] + " % hurtigere eller langsommere, men i samme toneart. Hvilken er originalen?",
+    about: () => { const [mn, mx, , gap] = lvl().tempo; return lvl().name + ": De to ændrede versioner får hver et tilfældigt tempo mellem " + mn + " og " + mx + " % hurtigere eller langsommere (mindst " + gap + " procentpoint fra hinanden). Tonehøjden bevares. Alle tre versioner, også originalen, køres to gange gennem den samme time stretch (Signalsmith Stretch), så de lyder ens i kvalitet. Klippene dækker det samme stykke musik, så de hurtige er lidt kortere. Lydstyrken udlignes. Alt foregår lokalt i browseren."; },
     tip: "Tip: Skift mellem A, B og C, mens den spiller (tasterne A, B, C). Afspilningen fortsætter samme sted i musikken, så du kan sammenligne direkte.",
   },
   glide: {
@@ -866,10 +866,10 @@ const MODES = {
     tipDrag: "Tip: Brug piletasterne på slideren til små skridt. Mellemrum starter og stopper afspilningen.",
   },
   mix: {
-    sub: () => L().mix.both
+    sub: () => lvl().mix.both
       ? "Du hører kun én version. Gæt både tonehøjde (højere, original eller lavere) og tempo (hurtigere, original eller langsommere). Begge skal være rigtige."
       : "Du hører kun én version. Er den højere, lavere, hurtigere, langsommere eller original? Kun ét svar er rigtigt.",
-    about: () => { const m = L().mix; return L().name + ": Klippet er " + dk(m.semis[0]) + "–" + dk(m.semis[1]) + " halvtone højere eller lavere og/eller " + m.pct[0] + "–" + m.pct[1] + " % hurtigere eller langsommere. " + (m.both ? "Tonehøjde og tempo trækkes hver for sig, så fx både langsommere og højere kan være rigtigt." : "Kun én ting er ændret, eller klippet er originalt. Hver mulighed er lige sandsynlig.") + " Klippet køres altid to gange gennem Signalsmith Stretch, også når det er originalt, så det ikke kan kendes på lydkvaliteten. Bagefter kan du høre originalen."; },
+    about: () => { const m = lvl().mix; return lvl().name + ": Klippet er " + dk(m.semis[0]) + "–" + dk(m.semis[1]) + " halvtone højere eller lavere og/eller " + m.pct[0] + "–" + m.pct[1] + " % hurtigere eller langsommere. " + (m.both ? "Tonehøjde og tempo trækkes hver for sig, så fx både langsommere og højere kan være rigtigt." : "Kun én ting er ændret, eller klippet er originalt. Hver mulighed er lige sandsynlig.") + " Klippet køres altid to gange gennem Signalsmith Stretch, også når det er originalt, så det ikke kan kendes på lydkvaliteten. Bagefter kan du høre originalen."; },
     tip: "Tip: Mellemrum starter og stopper afspilningen.",
   },
 };
@@ -878,7 +878,7 @@ function renderScore() { const s = state.scores[scoreKey()] || [0, 0]; $("score"
 function bump(right) { const k = scoreKey(), s = state.scores[k] || (state.scores[k] = [0, 0]); s[1]++; if (right) s[0]++; renderScore(); }
 function clearResult() { $("result").textContent = ""; $("result").className = "result"; }
 function pickValues(mode) {
-  const [min, max, step, gap, maxGap = Infinity] = L()[mode];
+  const [min, max, step, gap, maxGap = Infinity] = lvl()[mode];
   const one = () => +((Math.round(rnd(min, max) / step) * step) * (Math.random() < 0.5 ? -1 : 1)).toFixed(2);
   for (;;) { const a = one(), b = one(); const d = Math.abs(a - b); if (d >= gap - 1e-9 && d <= maxGap + 1e-9) return [a, b]; }
 }
@@ -1017,7 +1017,7 @@ async function buildRound() {
     return { mode, start, len, pitch, rate, tOrig: f * len, guessed: null, versions: [V("glide", 1, glide), V(0, 1, orig)] };
   }
   if (mode === "mix") {
-    const cfg = L().mix, hard = cfg.both;
+    const cfg = lvl().mix, hard = cfg.both;
     let p = 0, t = 0; // p: −1/0/+1 tonehøjde, t: −1/0/+1 tempo
     if (hard) { p = [-1, 0, 1][Math.floor(Math.random() * 3)]; t = [-1, 0, 1][Math.floor(Math.random() * 3)]; }
     else [p, t] = [[1, 0], [-1, 0], [0, 1], [0, -1], [0, 0]][Math.floor(Math.random() * 5)];
