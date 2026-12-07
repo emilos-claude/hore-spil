@@ -611,6 +611,7 @@ const FADE = 0.03;    // sek fade ind/ud (ens for alle versioner)
 const XFADE = 0.015;  // sek crossfade ved skift mellem versioner
 const CLIP = 30;      // sek, fast længde (Apples smagsprøver er ca. 30 sek)
 const HIT = 0.25;     // halvtone, grænse for at ramme i "Find tonen"
+const TEMPO_HIT = { let: 4, mellem: 2, svaer: 1 }; // %, grænse for at ramme i Tempo → Træk selv
 
 const $ = id => document.getElementById(id);
 const store = {
@@ -618,7 +619,7 @@ const store = {
   set(k, v) { try { localStorage.setItem("hoerespil-" + k, JSON.stringify(v)); } catch (e) {} },
 };
 const state = {
-  ctx: null, mode: "pitch", level: "mellem", genre: "dk", artist: null, hard: false, drag: false,
+  ctx: null, mode: "pitch", level: "mellem", genre: "dk", artist: null, hard: false, drag: false, dragTempo: false,
   song: null, buffer: null, songUsed: false, busy: false,
   round: null, // {mode, start, len, versions:[{value, speed, dur, buffer}], guessed, ...}
   play: null,  // {idx, src, gain, startedAt, offset}
@@ -856,6 +857,9 @@ const MODES = {
     sub: () => "Tre versioner af samme klip. Én er originalen, to er op til " + lvl().tempo[1] + " % hurtigere eller langsommere, men i samme toneart. Hvilken er originalen?",
     about: () => { const [mn, mx, , gap] = lvl().tempo; return lvl().name + ": De to ændrede versioner får hver et tilfældigt tempo mellem " + mn + " og " + mx + " % hurtigere eller langsommere (mindst " + gap + " procentpoint fra hinanden). Tonehøjden bevares. Alle tre versioner, også originalen, køres to gange gennem den samme time stretch (Signalsmith Stretch), så de lyder ens i kvalitet. Klippene dækker det samme stykke musik, så de hurtige er lidt kortere. Lydstyrken udlignes. Alt foregår lokalt i browseren."; },
     tip: "Tip: Skift mellem A, B og C, mens den spiller (tasterne A, B, C). Afspilningen fortsætter samme sted i musikken, så du kan sammenligne direkte.",
+    subDrag: () => "Træk selv: Klippet starter for langsomt. Træk slideren, til tempoet lyder som originalen, og tryk Godkend.",
+    aboutDrag: () => lvl().name + ": Slideren starter helt til venstre, hvor klippet er 12–25 % for langsomt. Originalen ligger et tilfældigt sted mellem 30 og 75 % hen ad slideren, og afstanden pr. cm varierer fra runde til runde, så placeringen ikke afslører noget. Tempoet ændres live, mens klippet spiller i loop, og tonehøjden bevares. Du rammer, hvis du godkender inden for ±" + TEMPO_HIT[state.level] + " % af originalen (Let ±4, Mellem ±2, Svær ±1).",
+    tipDrag: "Tip: Brug piletasterne på slideren til små skridt. Mellemrum starter og stopper afspilningen.",
   },
   glide: {
     sub: () => "Klippet starter for dybt, og tonehøjden glider langsomt op. Tryk “Nu!” i det øjeblik, du synes, den rammer originalen.",
@@ -873,7 +877,9 @@ const MODES = {
     tip: "Tip: Mellemrum starter og stopper afspilningen.",
   },
 };
-const scoreKey = () => (state.mode === "glide" && state.drag ? "glideDrag" : state.mode) + ":" + (state.mode === "glide" ? "alle" : state.level);
+// Træk selv findes i Find tonen og Tempo, og huskes for hver for sig
+const dragOn = () => state.mode === "glide" ? state.drag : state.mode === "tempo" ? state.dragTempo : false;
+const scoreKey = () => (dragOn() ? state.mode + "Drag" : state.mode) + ":" + (state.mode === "glide" ? "alle" : state.level);
 function renderScore() { const s = state.scores[scoreKey()] || [0, 0]; $("score").textContent = s[0] + " / " + s[1]; }
 function bump(right) { const k = scoreKey(), s = state.scores[k] || (state.scores[k] = [0, 0]); s[1]++; if (right) s[0]++; renderScore(); }
 function clearResult() { $("result").textContent = ""; $("result").className = "result"; }
@@ -901,10 +907,10 @@ function applyModeUI() {
   const m = state.mode, M = MODES[m];
   ["pitch", "tempo", "glide", "mix"].forEach(k => $("mode-" + k).setAttribute("aria-selected", k === m));
   Object.keys(LEVELS).forEach(k => $("level-" + k).setAttribute("aria-selected", k === state.level));
-  const drag = m === "glide" && state.drag;
+  const drag = dragOn();
   $("sub").textContent = drag ? M.subDrag() : M.sub();
   $("about").textContent = drag ? M.aboutDrag() : M.about(); $("tip").textContent = drag ? M.tipDrag : M.tip;
-  $("drag").hidden = m !== "glide"; $("drag").setAttribute("aria-pressed", state.drag);
+  $("drag").hidden = m !== "glide" && m !== "tempo"; $("drag").setAttribute("aria-pressed", drag);
   $("bar").classList.toggle("big", m === "glide");
   $("bar").hidden = drag;
   renderScore();
@@ -912,7 +918,8 @@ function applyModeUI() {
 ["pitch", "tempo", "glide", "mix"].forEach(k => $("mode-" + k).addEventListener("click", () => setMode(k)));
 Object.keys(LEVELS).forEach(k => $("level-" + k).addEventListener("click", () => setLevel(k)));
 $("drag").addEventListener("click", () => {
-  state.drag = !state.drag; store.set("drag", state.drag);
+  if (state.mode === "tempo") { state.dragTempo = !state.dragTempo; store.set("dragTempo", state.dragTempo); }
+  else { state.drag = !state.drag; store.set("drag", state.drag); }
   stopPlayback(); if (state.buffer) state.songUsed = true; state.round = null; clearResult(); applyModeUI(); renderCards();
   if (state.buffer) status("Tryk Start runde.");
 });
@@ -1003,6 +1010,11 @@ async function buildRound() {
   const mode = state.mode;
   const V = (value, speed, chs) => ({ value, speed, dur: chs[0].length / sr, buffer: toBuffer(chs, sr, target) });
 
+  if (mode === "tempo" && state.dragTempo) {
+    // Slideren starter helt til venstre = 12–25 % for langsomt. Originalen ligger 30–75 % hen ad slideren.
+    const p0 = -rnd(12, 25), u = rnd(0.3, 0.75), span = -p0 / u;
+    return { mode, drag: true, start, len, p0, span, u, slider: 0, guessed: null, versions: [V(0, 1, orig)] };
+  }
   if (mode === "glide" && state.drag) {
     // Slideren starter helt til venstre = helt dybt (1,5–3 halvtoner under). Originalen ligger et tilfældigt
     // sted mellem 25 og 80 % hen ad slideren, så dens placering ikke afslører noget.
@@ -1052,7 +1064,7 @@ $("newRound").addEventListener("click", async () => {
     state.songUsed = true;
     renderCards();
     const m = state.mode;
-    status(m === "glide" && state.drag ? "Tryk ▶ Spil, træk i slideren, til det lyder som originalen, og tryk Godkend."
+    status(dragOn() ? "Tryk ▶ Spil, træk i slideren, til det lyder som originalen, og tryk Godkend."
       : m === "glide" ? "Tryk ▶ Spil, og tryk Nu! (eller mellemrum), når tonen rammer originalen."
       : m === "mix" ? "Tryk ▶ Spil, og vælg dit svar."
       : "Lyt til A, B og C, og vælg originalen.");
@@ -1119,26 +1131,30 @@ const glideLive = () => { const r = state.round; return r && r.mode === "glide" 
 // Klippet spiller i loop gennem Signalsmith Stretch i en ScriptProcessor (virker også fra file://).
 // Tonehøjden læses fra slideren ved hver blok (ca. 0,1 sek), så den følger med, mens man trækker.
 let live = null;
-const dragPitch = r => r.p0 + r.slider * r.span; // halvtoner i forhold til originalen
+const dragPitch = r => r.p0 + r.slider * r.span; // halvtoner (Find tonen) eller % tempo (Tempo) i forhold til originalen
 async function startLive(r) {
   stopPlayback();
   const M = await getStretch(), c = ctx(); c.resume();
-  const buf = r.versions[0].buffer, sr = buf.sampleRate, N = 4096;
+  const buf = r.versions[0].buffer, sr = buf.sampleRate, N = 4096, B = 2 * N, tempo = r.mode === "tempo";
   M._presetDefault(2, sr); M._reset();
-  const ptr = M._setBuffers(2, N), b0 = ptr >> 2;
+  if (tempo) M._setTransposeSemitones(0, 8000 / sr);
+  const ptr = M._setBuffers(2, B), b0 = ptr >> 2;
   const L = buf.getChannelData(0), Rc = buf.getChannelData(1), n = L.length;
   const node = c.createScriptProcessor(N, 1, 2), gain = c.createGain();
-  const me = { node, gain, r, pos: 0, n };
+  const me = { node, gain, r, pos: 0, n, acc: 0 };
   node.onaudioprocess = e => {
     const o0 = e.outputBuffer.getChannelData(0), o1 = e.outputBuffer.getChannelData(1);
     if (live !== me) { o0.fill(0); o1.fill(0); return; }
-    M._setTransposeSemitones(dragPitch(r), 8000 / sr);
+    // Tempo: der læses speed × N input pr. blok (højst 2N), så musikken går hurtigere/langsommere i samme toneart
+    let inN = N;
+    if (tempo) { me.acc += N * Math.min(1.9, Math.max(0.5, 1 + dragPitch(r) / 100)); inN = Math.round(me.acc); me.acc -= inN; }
+    else M._setTransposeSemitones(dragPitch(r), 8000 / sr);
     const heap = new Float32Array(M.HEAP8.buffer);
-    for (let i = 0; i < N; i++) { const j = (me.pos + i) % n; heap[b0 + i] = L[j]; heap[b0 + N + i] = Rc[j]; }
-    M._process(N, N);
+    for (let i = 0; i < inN; i++) { const j = (me.pos + i) % n; heap[b0 + i] = L[j]; heap[b0 + B + i] = Rc[j]; }
+    M._process(inN, N);
     const h2 = new Float32Array(M.HEAP8.buffer);
-    for (let i = 0; i < N; i++) { o0[i] = h2[b0 + 2 * N + i]; o1[i] = h2[b0 + 3 * N + i]; }
-    me.pos = (me.pos + N) % n;
+    for (let i = 0; i < N; i++) { o0[i] = h2[b0 + 2 * B + i]; o1[i] = h2[b0 + 3 * B + i]; }
+    me.pos = (me.pos + inN) % n;
   };
   node.connect(gain).connect(c.destination);
   gain.gain.setValueAtTime(0, c.currentTime); gain.gain.linearRampToValueAtTime(1, c.currentTime + 0.05);
@@ -1156,8 +1172,15 @@ function stopLive() {
 function dragGuess() {
   const r = state.round; if (!r || !r.drag || r.guessed !== null) return;
   stopPlayback();
-  const err = dragPitch(r); r.guessed = r.slider; r.hit = Math.abs(err) <= HIT;
-  const where = Math.abs(err) < 0.005 ? "præcis på originalen" : dk(Math.abs(err).toFixed(2)) + " halvtone " + (err < 0 ? "for lavt" : "for højt");
+  const err = dragPitch(r); r.guessed = r.slider;
+  let where;
+  if (r.mode === "tempo") {
+    r.hit = Math.abs(err) <= TEMPO_HIT[state.level];
+    where = Math.abs(err) < 0.05 ? "præcis på originalen" : dk(Math.abs(err).toFixed(1)) + " % " + (err < 0 ? "for langsomt" : "for hurtigt");
+  } else {
+    r.hit = Math.abs(err) <= HIT;
+    where = Math.abs(err) < 0.005 ? "præcis på originalen" : dk(Math.abs(err).toFixed(2)) + " halvtone " + (err < 0 ? "for lavt" : "for højt");
+  }
   $("result").textContent = (r.hit ? "Ramt! " : "Ikke helt. ") + "Du godkendte " + where + ".";
   $("result").className = "result " + (r.hit ? "good" : "bad");
   bump(r.hit);
@@ -1192,7 +1215,7 @@ function tick() {
 function renderCards() {
   const box = $("cards"); box.innerHTML = "";
   const r = state.round && state.round.mode === state.mode ? state.round : null;
-  if (state.mode === "glide" && state.drag) renderDragCard(box, r && r.drag ? r : null);
+  if (dragOn()) renderDragCard(box, r && r.drag ? r : null);
   else if (state.mode === "glide") renderGlideCard(box, r && !r.drag ? r : null);
   else if (state.mode === "mix") renderMixCard(box, r);
   else {
@@ -1232,9 +1255,11 @@ function renderDragCard(box, r) {
   const play = el("button", done ? null : "play", on ? "■ Pause" : done ? "▶ Hør dit valg" : "▶ Spil");
   play.disabled = !r; play.onclick = () => on ? (stopLive(), renderCards()) : startLive(r);
   const sl = el("input"); sl.type = "range"; sl.min = 0; sl.max = 1; sl.step = 0.001;
-  sl.value = r ? r.slider : 0; sl.disabled = !r || done; sl.className = "slider"; sl.setAttribute("aria-label", "Tonehøjde");
+  sl.value = r ? r.slider : 0; sl.disabled = !r || done; sl.className = "slider"; sl.setAttribute("aria-label", r && r.mode === "tempo" ? "Tempo" : "Tonehøjde");
   sl.oninput = () => { if (r) r.slider = +sl.value; };
-  const ends = el("div", "ends"); ends.append(el("span", null, "⬇ Dybere"), el("span", null, "Højere ⬆"));
+  const ends = el("div", "ends");
+  if (state.mode === "tempo") ends.append(el("span", null, "⏪ Langsommere"), el("span", null, "Hurtigere ⏩"));
+  else ends.append(el("span", null, "⬇ Dybere"), el("span", null, "Højere ⬆"));
   card.append(play, sl, ends);
   if (done) {
     // Skala med samme bredde som slideren: hvor originalen lå, og hvor du godkendte
@@ -1369,13 +1394,13 @@ document.addEventListener("keydown", e => {
   const r = state.round;
   if (e.key === " ") {
     e.preventDefault();
-    if (state.mode === "glide" && state.drag && r && r.drag) { live ? (stopLive(), renderCards()) : startLive(r); }
+    if (dragOn() && r && r.drag) { live ? (stopLive(), renderCards()) : startLive(r); }
     else if (glideLive()) glideGuess(position());
     else if (state.mode === "mix" && r && r.mode === "mix" && r.guessed === null) playIdx(0, !isPlaying(0));
     else { stopPlayback(); renderCards(); }
     return;
   }
-  if (state.mode !== "pitch" && state.mode !== "tempo") return;
+  if (state.mode !== "pitch" && state.mode !== "tempo" || dragOn()) return;
   const i = LETTERS.indexOf(e.key.toUpperCase());
   if (i >= 0) playIdx(i);
 });
@@ -1386,6 +1411,7 @@ document.addEventListener("keydown", e => {
 { const a = store.get("artist", null); if (a && a.id && a.name) state.artist = a; }
 { const l = store.get("level", "mellem"); if (LEVELS[l]) state.level = l; state.hard = LEVELS[state.level].mix.both; }
 state.drag = !!store.get("drag", false);
+state.dragTempo = !!store.get("dragTempo", false);
 renderGenres(); applyModeUI(); renderCards();
 </script>
 </body>
